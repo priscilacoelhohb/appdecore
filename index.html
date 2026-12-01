@@ -1042,7 +1042,111 @@ function PreparandoPainel() {
   );
 }
 
-function TrialGate({ profile, onLogout, children }) {
+/* ============================================================
+   AVISO DE COBRANÇA (3 dias e 1 dia antes)
+   Usa decoradoras.proxima_cobranca + forma_pagamento (cartao | pix_auto | manual).
+   EM TESTE: só aparece pras contas da lista abaixo. Pra liberar pra todo mundo,
+   trocar AVISO_COBRANCA_SO_TESTE pra false.
+============================================================ */
+const AVISO_COBRANCA_SO_TESTE = true;
+const AVISO_COBRANCA_CONTAS_TESTE = ["3d46b7fa-74d6-475f-a968-af1d83a6dcde"]; // prifestasdecor (Pri)
+
+function AvisoCobranca({ profile }) {
+  const contaDeTeste = AVISO_COBRANCA_CONTAS_TESTE.includes(profile.id);
+  // Só nas contas de teste: ?aviso=3|1 e ?forma=cartao|pix_auto|manual simulam os outros casos pra conferir o visual.
+  const params = contaDeTeste ? new URLSearchParams(window.location.search) : null;
+  const diasSimulados = params && params.get("aviso") ? Number(params.get("aviso")) : null;
+  const forma = (params && params.get("forma")) || profile.forma_pagamento || "";
+  const hoje = todayISO();
+  const chaveFechado = `aviso_cobranca_fechado_${profile.id}_${hoje}`;
+  const [fechado, setFechado] = useState(() => { try { return localStorage.getItem(chaveFechado) === "1"; } catch (e) { return false; } });
+
+  if (AVISO_COBRANCA_SO_TESTE && !contaDeTeste) return null;
+  if (fechado) return null;
+
+  let dataCobranca = profile.proxima_cobranca;
+  let dias = null;
+  if (diasSimulados != null && !isNaN(diasSimulados)) {
+    dias = diasSimulados;
+    const d = parseDateLocal(hoje); d.setDate(d.getDate() + dias);
+    dataCobranca = `${d.getFullYear()}-${String(d.getMonth() + 1).padStart(2, "0")}-${String(d.getDate()).padStart(2, "0")}`;
+  } else if (dataCobranca) {
+    dias = Math.round((parseDateLocal(dataCobranca) - parseDateLocal(hoje)) / 86400000);
+  }
+  if (dias == null || dias < 1 || dias > 3) return null;
+
+  const urgente = dias === 1;
+  const quando = urgente ? `amanhã (${formatDateBR(dataCobranca)})` : `em ${dias} dias (${formatDateBR(dataCobranca)})`;
+
+  // "Visa final 9551" — só os 4 últimos dígitos, que vêm no aviso de pagamento da Cakto/Stripe.
+  const BANDEIRAS = { visa: "Visa", mastercard: "Mastercard", master: "Mastercard", elo: "Elo", amex: "American Express", hipercard: "Hipercard", diners: "Diners" };
+  const bandeira = profile.cartao_bandeira ? (BANDEIRAS[String(profile.cartao_bandeira).toLowerCase()] || profile.cartao_bandeira) : "";
+  const cartaoDescricao = profile.cartao_final ? `${bandeira ? bandeira + " " : ""}final ${profile.cartao_final}` : "";
+
+  let emoji, texto;
+  if (forma === "cartao") {
+    emoji = "💳";
+    texto = cartaoDescricao
+      ? <>Sua assinatura renova {quando}. A cobrança é automática no cartão de crédito <b>{cartaoDescricao}</b>, você não precisa fazer nada.</>
+      : <>Sua assinatura renova {quando}. A cobrança é automática no cartão de crédito, <b>você não precisa fazer nada</b>.</>;
+  } else if (forma === "pix_auto") {
+    emoji = urgente ? "⚠️" : "🔔";
+    texto = <>Sua assinatura renova {quando} pelo <b>Pix Automático</b>. Deixe saldo disponível na conta pra evitar a suspensão do acesso.</>;
+  } else if (forma === "manual") {
+    emoji = urgente ? "⚠️" : "🔔";
+    texto = <>Sua mensalidade vence {quando}. Fale com a gente pelo WhatsApp pra fazer o pagamento e manter seu acesso.</>;
+  } else {
+    emoji = urgente ? "⚠️" : "🔔";
+    texto = <>Sua assinatura renova {quando}. Confira sua forma de pagamento pra manter o acesso sem interrupção.</>;
+  }
+
+  const ajudaTexto = forma === "manual"
+    ? "Seu plano é pago diretamente com a nossa equipe. Faça o pagamento até a data de vencimento pra manter o acesso. Se o pagamento não for identificado, o acesso é suspenso no dia seguinte ao vencimento. Já pagou? Pode desconsiderar este aviso."
+    : "Cartão de crédito: a renovação é automática" + (cartaoDescricao && forma === "cartao" ? ` no cartão ${cartaoDescricao}` : "") + ". Basta manter o cartão válido e com limite disponível, não precisa fazer nada.\n\nPix Automático: o valor é debitado da sua conta na data da renovação. Confira se a autorização do Pix Automático está ativa no app do seu banco e se haverá saldo disponível nesse dia.\n\nSe o pagamento não for confirmado, o acesso ao painel pode ser suspenso até a regularização.";
+
+  const cor = (forma === "cartao") ? { fundo: "#E8EEFF", texto: "#1E3A8A" } : urgente ? { fundo: "#FEE2E2", texto: "#7F1D1D" } : { fundo: "#FEF3C7", texto: "#5c4200" };
+
+  function fechar() {
+    try { localStorage.setItem(chaveFechado, "1"); } catch (e) {}
+    setFechado(true);
+  }
+
+  return (
+    <div className="text-xs font-semibold py-2.5 px-4" style={{ background: cor.fundo, color: cor.texto }}>
+      <div className="max-w-5xl mx-auto flex items-start gap-2">
+        <span className="shrink-0">{emoji}</span>
+        <p className="flex-1 leading-snug">
+          {texto}
+          <AjudaCobranca titulo="Sobre a renovação do seu plano" texto={ajudaTexto} />
+        </p>
+        <button type="button" onClick={fechar} aria-label="Fechar aviso" className="shrink-0 px-1.5 -mr-1 rounded cursor-pointer opacity-60 hover:opacity-100" style={{ color: cor.texto }}>✕</button>
+      </div>
+    </div>
+  );
+}
+// Igual ao <Ajuda>, mas respeita as quebras de linha do texto (o aviso explica cartão e Pix em parágrafos).
+function AjudaCobranca({ texto, titulo }) {
+  const [aberto, setAberto] = useState(false);
+  return (
+    <>
+      <button type="button" onClick={(e) => { e.preventDefault(); e.stopPropagation(); setAberto(true); }} aria-label="Saiba mais sobre a renovação"
+        className="inline-flex items-center justify-center w-4 h-4 rounded-full text-[10px] font-bold ml-1.5 align-middle cursor-pointer shrink-0"
+        style={{ background: "rgba(0,0,0,.08)", color: "inherit" }}>?</button>
+      {aberto && (
+        <div className="fixed inset-0 z-50 flex items-center justify-center p-4" style={{ background: "rgba(0,0,0,.5)" }} onClick={() => setAberto(false)}>
+          <div className="bg-white rounded-2xl max-w-sm w-full p-6 text-left" onClick={(e) => e.stopPropagation()}>
+            <div className="text-3xl mb-2">💡</div>
+            <p className="fredoka text-lg font-bold mb-2" style={{ color: BRAND.tinta }}>{titulo}</p>
+            <p className="text-sm text-slate-500 leading-relaxed font-normal" style={{ whiteSpace: "pre-line" }}>{texto}</p>
+            <button type="button" onClick={() => setAberto(false)} className="w-full mt-5 py-3 rounded-xl font-bold text-white cursor-pointer active:scale-95 transition" style={{ background: BRAND.azul }}>Entendi!</button>
+          </div>
+        </div>
+      )}
+    </>
+  );
+}
+
+function TrialGate({ profile, onLogout, children, isOwner }) {
   const status = profile.plano_status;
   const hoje = todayISO();
   const trialValido = status === "trial" && profile.trial_fim >= hoje;
@@ -1056,6 +1160,7 @@ function TrialGate({ profile, onLogout, children }) {
             🎁 Teste grátis ({profile.plano_tipo === "premium" ? "Premium" : "Básico"}) — termina em {formatDateBR(profile.trial_fim)}
           </div>
         )}
+        {isOwner && status !== "trial" && <AvisoCobranca profile={profile} />}
         {children}
       </>
     );
@@ -6756,7 +6861,7 @@ function App() {
   }
 
   return (
-    <TrialGate profile={profile} onLogout={handleLogout}>
+    <TrialGate profile={profile} onLogout={handleLogout} isOwner={isOwner}>
       <div className="min-h-screen" style={{ background: BRAND.bg }}>
         <Header userEmail={session.user.email} page={page} setPage={setPage} onLogout={handleLogout} profile={profile} notificacoes={notificacoes} userId={profile.id} onOpenMenu={() => setMenuAberto(true)} isOwner={isOwner} />
         <SidebarMenu aberto={menuAberto} onClose={() => setMenuAberto(false)} config={appConfig} userEmail={session.user.email} profile={profile} onLogout={handleLogout} isOwner={isOwner} setPage={setPage} podeVerClientes={isOwner || !!(membership && membership.permissoes && membership.permissoes.clientes)} />
