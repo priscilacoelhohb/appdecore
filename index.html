@@ -1045,11 +1045,13 @@ function PreparandoPainel() {
 /* ============================================================
    AVISO DE COBRANÇA (3 dias e 1 dia antes)
    Usa decoradoras.proxima_cobranca + forma_pagamento (cartao | pix_auto | manual).
-   EM TESTE: só aparece pras contas da lista abaixo. Pra liberar pra todo mundo,
-   trocar AVISO_COBRANCA_SO_TESTE pra false.
+   Liberado pra todas as contas PAGANTES (plano_status 'ativo') desde 01/12/2026.
+   Os dados vêm do cakto-webhook (v31), do stripe-webhook (v8) e, nas contas de
+   pagamento manual, do controle pagamentos_manuais. Pra voltar a mostrar só pras
+   contas da lista abaixo, trocar AVISO_COBRANCA_SO_TESTE pra true.
 ============================================================ */
-const AVISO_COBRANCA_SO_TESTE = true;
-const AVISO_COBRANCA_CONTAS_TESTE = ["3d46b7fa-74d6-475f-a968-af1d83a6dcde"]; // prifestasdecor (Pri)
+const AVISO_COBRANCA_SO_TESTE = false;
+const AVISO_COBRANCA_CONTAS_TESTE = ["3d46b7fa-74d6-475f-a968-af1d83a6dcde"]; // prifestasdecor (Pri) — só vale pros ?aviso=… de simulação
 
 function AvisoCobranca({ profile }) {
   const contaDeTeste = AVISO_COBRANCA_CONTAS_TESTE.includes(profile.id);
@@ -1160,7 +1162,7 @@ function TrialGate({ profile, onLogout, children, isOwner }) {
             🎁 Teste grátis ({profile.plano_tipo === "premium" ? "Premium" : "Básico"}) — termina em {formatDateBR(profile.trial_fim)}
           </div>
         )}
-        {isOwner && status !== "trial" && <AvisoCobranca profile={profile} />}
+        {isOwner && status === "ativo" && <AvisoCobranca profile={profile} />}
         {children}
       </>
     );
